@@ -176,9 +176,20 @@ docker build -t ffmpeg-media-mcp:local .
 1. 更新 `CHANGELOG.md`。
 2. 執行 `npm version <版本> --no-git-tag-version`，用 PR 合併這次變更，並確認 CI 通過。
 3. 在合併後的 commit 建立並推送標籤，例如 `v1.0.1`。標籤必須和 `package.json` 的版本相同。
-4. 等 Release 流程完成，並確認[映像驗證](#驗證已發佈的映像)通過。
+4. 等 Release 流程完成。
 
-`release.yml` 會再跑一次完整的 CI，把 amd64 和 arm64 映像發佈到 GHCR，然後自動驗證。npm 發佈預設關閉，啟用後會等映像驗證通過才執行。要啟用的話：
+`release.yml` 會確認版本號，並再跑一次完整的 CI。映像和 npm 發佈預設都關閉。
+
+### 發佈映像（選用）
+
+目前只公開原始碼，不提供現成的映像。在 GitHub 儲存庫新增變數 `IMAGE_PUBLISH`，值設為 `true`，`release.yml` 就會把 amd64 和 arm64 映像發佈到 GHCR，然後自動驗證。啟用前請注意：
+
+- 提供映像給別人前，要先符合其中各元件的授權要求，包括提供 GPL 元件對應的原始碼，也要確認編碼專利的要求。
+- 儲存庫要有這個 GHCR 套件的寫入權限。如果公開的儲存庫能存取私人套件，它的 fork 也可能能存取。需要保持私人的映像，請改從私人儲存庫發佈。
+
+### 發佈到 npm（選用）
+
+如果也啟用了映像發佈，npm 會等映像驗證通過才發佈。要啟用的話：
 
 1. 在 `package.json` 加入 `repository`，指向你的 GitHub 儲存庫。
 2. 確認你擁有這個 npm 套件名稱。新套件可能要先手動發佈一次，才能設定 Trusted Publisher。
@@ -187,7 +198,7 @@ docker build -t ffmpeg-media-mcp:local .
 
 ### 驗證已發佈的映像
 
-發佈映像後，`release.yml` 會自動執行 `verify-image.yml`，並傳入這次發佈的版本號和 digest。它會分別在 amd64 和 arm64 機器上：
+這一節只適用於已啟用映像發佈的儲存庫。發佈映像後，`release.yml` 會自動執行 `verify-image.yml`，並傳入這次發佈的版本號和 digest。它會分別在 amd64 和 arm64 機器上：
 
 1. 用版本標籤從 GHCR 下載映像，不會重新建置。
 2. 確認映像的 digest 和架構。任一項不符就會失敗，不會執行冒煙測試。
@@ -211,27 +222,29 @@ gh workflow run verify-image.yml --ref main -f version=1.0.1 -f digest=sha256:YO
 
 驗證失敗時，不要移動或重複使用原本的標籤。請修正問題，再發佈新的修補版本。
 
-### 掃描已發佈的映像
+### 掃描映像
 
-`scan-image.yml` 每週一 03:17（UTC）會用 [Grype](https://github.com/anchore/grype) 掃描 `latest`，包括 amd64 和 arm64。也可以手動掃描指定的標籤：
+`scan-image.yml` 每週一 03:17（UTC）會從目前的原始碼重新建置 amd64 和 arm64 映像，不使用舊的快取，再用 [Grype](https://github.com/anchore/grype) 掃描。也可以手動執行：
 
 ```bash
-gh workflow run scan-image.yml --ref main -f tag=latest
+gh workflow run scan-image.yml --ref main
 ```
 
 下列情況會失敗：
 
 - 發現**已有修正版本**的高風險（High）或重大（Critical）漏洞。還沒有修正版本的漏洞不會列出，也不會造成失敗，所以掃描通過不代表映像沒有漏洞。
-- 無法完成掃描，例如無法更新漏洞資料庫。
+- 無法建置映像或完成掃描，例如無法更新漏洞資料庫。
 
-掃描只會回報問題，不會重新建置或發佈映像。發現漏洞時，請先確認受影響的套件：
+**這項掃描不會檢查你正在使用的映像。** 即使掃描通過，舊映像仍可能有漏洞，請依照[更新和退回舊版](#更新和退回舊版)定期重新建置。也可以在自己的電腦掃描現有的映像：
 
-1. 系統套件通常只要重新建置就會更新。npm 套件或基礎映像可能要先更新版本。
-2. 合併前，用 `scripts/scan-image.sh <映像>` 掃描重新建置的映像，確認漏洞已修正。本機建置可能沿用舊的快取，所以要加上 `--pull --no-cache`。
-3. 發佈新的修補版本，再手動掃描一次 `latest`。
+```bash
+scripts/scan-image.sh ffmpeg-media-mcp:local
+```
+
+掃描失敗時，請先確認受影響的套件。重新建置仍無法修正的話，可能要更新 npm 套件或基礎映像，或等 Debian 提供修正。
 
 Grype 映像以 digest 固定在 `.github/grype/Dockerfile`，由 Dependabot 開 PR 更新。CI 不會執行漏洞掃描，所以合併這類 PR 前，要在該分支手動執行掃描：
 
 ```bash
-gh workflow run scan-image.yml --ref <分支> -f tag=latest
+gh workflow run scan-image.yml --ref <分支>
 ```

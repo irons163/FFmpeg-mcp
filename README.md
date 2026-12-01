@@ -13,14 +13,18 @@
 - Node.js 22.18 以上
 - FFmpeg 和 ffprobe 6.1 以上。已在 8.1 實測，CI 設定為測試 Ubuntu 24.04 和 Docker 映像（Debian 13）內的版本
 
-`add_text` 需要 `drawtext` filter，`add_subtitles` 的 `burn` 模式需要 `subtitles` filter。有些 FFmpeg 沒有這兩項，包括部分 Homebrew 版本。缺少時，這兩個功能會回報 `UNSUPPORTED`，其他功能不受影響。Docker 映像會安裝 Debian 的 FFmpeg 和中日韓字型，並在 CI 中檢查這兩個 filter。映像的預設字型是 Noto Sans CJK TC。`add_text` 只會使用一個字型，所以阿拉伯文、希伯來文等這個字型不支援的文字，要用 `font_path` 指定字型。
+`add_text` 需要 `drawtext` filter，`add_subtitles` 的 `burn` 模式需要 `subtitles` filter。有些 FFmpeg 沒有這兩項，包括部分 Homebrew 版本。缺少時，這兩個功能會回報 `UNSUPPORTED`，其他功能不受影響。自行建置的 Docker 映像會安裝 Debian 的 FFmpeg 和中日韓字型，並在 CI 中檢查這兩個 filter。映像的預設字型是 Noto Sans CJK TC。`add_text` 只會使用一個字型，所以阿拉伯文、希伯來文等這個字型不支援的文字，要用 `font_path` 指定字型。
 
 ## 快速開始
 
-套件還沒發佈到 npm，請先從原始碼建置：
+目前只提供原始碼，沒有 npm 套件，也沒有現成的 Docker 映像。在自己的電腦上使用不需要 Docker。請先下載原始碼並建置：
 
 ```bash
-npm ci && npm run build
+git clone https://github.com/irons163/FFmpeg-mcp.git
+```
+
+```bash
+cd FFmpeg-mcp && npm ci && npm run build
 ```
 
 檢查設定和 FFmpeg：
@@ -50,7 +54,7 @@ claude mcp add ffmpeg -- node /absolute/path/to/FFmpeg-mcp/dist/index.js /absolu
 
 如果客戶端找不到 `node` 或 `ffmpeg`，`command` 請改用 node 的絕對路徑，並在 `env` 設定 `FFMPEG_PATH` 和 `FFPROBE_PATH`。macOS 的桌面程式常有這個問題。
 
-要遠端部署，請看[部署指南](docs/DEPLOYMENT.md)。
+要用 Docker 自行建置映像或遠端部署，請看[部署指南](docs/DEPLOYMENT.md)。
 
 ## 工具
 
@@ -167,6 +171,6 @@ docker build --target test .
 
 ## 授權
 
-本專案採用 [MIT](LICENSE) 授權，npm 套件不包含 FFmpeg。Docker 映像包含 Debian 的 FFmpeg，以及 x264、x265 等元件，各有自己的授權（包括 GPL）。散布映像前，請確認你符合這些授權和相關編碼專利的要求。
+本專案採用 [MIT](LICENSE) 授權，原始碼和 npm 套件都不包含 FFmpeg。自行建置的 Docker 映像會包含 Debian 的 FFmpeg，以及 x264、x265 等元件，各有自己的授權（包括 GPL）。散布映像前，請確認你符合這些授權和相關編碼專利的要求。
 
 安全設計請看 [SECURITY.md](SECURITY.md)。

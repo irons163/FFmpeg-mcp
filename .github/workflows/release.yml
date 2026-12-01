@@ -20,7 +20,9 @@ jobs:
       - name: Check that the tag matches package.json
         run: test "$GITHUB_REF_NAME" = "v$(node -p "require('./package.json').version")"
 
+  # Off until the repository variable IMAGE_PUBLISH is "true". See docs/DEPLOYMENT.md.
   image:
+    if: vars.IMAGE_PUBLISH == 'true'
     needs: [ci, version]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
@@ -71,9 +73,15 @@ jobs:
       digest: ${{ needs.image.outputs.digest }}
 
   # Off until the repository variable NPM_PUBLISH is "true". See docs/DEPLOYMENT.md.
+  # Waits for the image to be verified, unless images are off. Without !cancelled(), a skipped
+  # verify job would skip this one too.
   npm:
-    if: vars.NPM_PUBLISH == 'true'
-    needs: verify
+    if: >-
+      !cancelled() && vars.NPM_PUBLISH == 'true' &&
+      needs.ci.result == 'success' && needs.version.result == 'success' &&
+      (needs.verify.result == 'success' ||
+      (vars.IMAGE_PUBLISH != 'true' && needs.verify.result == 'skipped'))
+    needs: [ci, version, verify]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
