@@ -8,7 +8,7 @@ token="$(openssl rand -hex 32)"
 trap 'docker rm -f "$name" >/dev/null 2>&1 || true' EXIT
 
 docker run -d --name "$name" --init -p 127.0.0.1::3000 \
-  --read-only --tmpfs /tmp:size=512m,mode=1777 --cap-drop ALL --security-opt no-new-privileges:true \
+  --read-only --tmpfs /tmp:size=512m,mode=1777 --tmpfs /media:size=64m,mode=1777 --cap-drop ALL --security-opt no-new-privileges:true \
   -e FFMPEG_MCP_AUTH_TOKENS="$token" -e FFMPEG_MCP_ALLOWED_HOSTS=127.0.0.1 \
   -e FFMPEG_MCP_MIN_FREE_BYTES=0 "$image" >/dev/null
 base="http://$(docker port "$name" 3000/tcp | head -n 1)"
@@ -23,16 +23,63 @@ echo
 status="$(curl -sS -o /dev/null -w '%{http_code}' -X POST "$base/mcp")"
 [ "$status" = 401 ] || { echo "expected 401 without a token, got $status"; exit 1; }
 
-response="$(curl -fsS -X POST "$base/mcp" \
-  -H "Authorization: Bearer $token" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}}')"
+# rpc <method> <params>
+rpc() {
+  curl -fsS --max-time 90 -X POST "$base/mcp" \
+    -H "Authorization: Bearer $token" \
+    -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
+    -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":$2}"
+}
+
+response="$(rpc initialize '{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"smoke","version":"1"}}')"
 grep -q '"serverInfo"' <<<"$response" || { echo "unexpected response: $response"; exit 1; }
 
 report="$(docker exec "$name" node /app/dist/index.js --check)"
 grep -q '"add_text": true' <<<"$report" && grep -q '"burn_subtitles": true' <<<"$report" \
   || { echo "the image's FFmpeg is missing filters: $report"; exit 1; }
 [ "$(docker exec "$name" id -u)" != 0 ] || { echo "the container runs as root"; exit 1; }
+
+# run_tool <tool> <arguments>: fails unless the job completes.
+run_tool() {
+  local result
+  result="$(rpc tools/call "{\"name\":\"$1\",\"arguments\":$2}")"
+  grep -q '"status":"completed"' <<<"$result" || { echo "$1 did not complete: $result"; exit 1; }
+}
+
+# Decodes the whole file and prints its brightest pixel value: about 16 for black, 235 for white.
+brightest() {
+  docker exec "$name" ffmpeg -v error -nostdin -xerror -i "/media/$1" \
+    -vf 'signalstats,metadata=mode=print:key=lavfi.signalstats.YMAX:file=-' -f null - \
+    | awk -F= '/YMAX/ { seen = 1; if ($2 + 0 > max) max = $2 + 0 } END { if (!seen) exit 1; print max }'
+}
+
+# The clips are black, so anything bright was drawn by a tool. Without a usable font, FFmpeg can
+# succeed and still draw no subtitles.
+docker exec "$name" ffmpeg -v error -nostdin \
+  -f lavfi -i color=black:d=2:s=320x240:r=25 -f lavfi -i sine=frequency=440:d=2 \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /media/clip.mp4
+printf '1\n00:00:00,000 --> 00:00:03,000\nSmoke test\n' \
+  | docker exec -i "$name" sh -c 'cat > /media/subtitles.srt'
+
+run_tool concat_media '{"input_paths":["clip.mp4","clip.mp4"],"crossfade_seconds":0.5,"output_path":"joined.mp4","wait_seconds":60}'
+run_tool add_text '{"input_path":"joined.mp4","text":"Smoke test","output_path":"text.mp4","wait_seconds":60}'
+run_tool add_subtitles '{"input_path":"joined.mp4","subtitle_path":"subtitles.srt","mode":"burn","output_path":"subtitled.mp4","wait_seconds":60}'
+
+for file in joined.mp4 text.mp4 subtitled.mp4; do
+  streams="$(docker exec "$name" ffprobe -v error -show_entries stream=codec_name -of csv=p=0 "/media/$file" | sort | xargs)"
+  [ "$streams" = "aac h264" ] || { echo "$file has unexpected streams: $streams"; exit 1; }
+  # Two 2-second clips with a 0.5-second crossfade.
+  duration="$(docker exec "$name" ffprobe -v error -show_entries format=duration -of csv=p=0 "/media/$file")"
+  awk -v d="$duration" 'BEGIN { exit !(d > 3.3 && d < 3.7) }' \
+    || { echo "$file should last about 3.5 seconds, got $duration"; exit 1; }
+  luma="$(brightest "$file")" || { echo "$file could not be decoded"; exit 1; }
+  echo "$file: $streams, $duration seconds, brightest pixel $luma"
+  if [ "$file" = joined.mp4 ]; then
+    [ "$luma" -lt 50 ] || { echo "$file should be black"; exit 1; }
+  else
+    [ "$luma" -gt 150 ] || { echo "nothing was drawn on $file"; exit 1; }
+  fi
+done
 
 docker stop -t 15 "$name" >/dev/null
 code="$(docker inspect -f '{{.State.ExitCode}}' "$name")"
