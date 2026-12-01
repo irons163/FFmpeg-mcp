@@ -4,6 +4,18 @@ FROM node:26-trixie-slim AS base
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-cjk \
   && rm -rf /var/lib/apt/lists/*
+# drawtext uses one font and has no fallback. Debian's default, DejaVu Sans, has no Chinese,
+# Japanese or Korean characters.
+COPY <<EOF /etc/fonts/local.conf
+<?xml version="1.0"?>
+<!DOCTYPE fontconfig SYSTEM "urn:fontconfig:fonts.dtd">
+<fontconfig>
+  <alias binding="same">
+    <family>sans-serif</family>
+    <prefer><family>Noto Sans CJK TC</family></prefer>
+  </alias>
+</fontconfig>
+EOF
 WORKDIR /app
 
 FROM base AS build
