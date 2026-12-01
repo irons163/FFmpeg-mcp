@@ -36,9 +36,19 @@ jobs:
           npm install --prefix "$RUNNER_TEMP/install" "./$tarball"
           "$RUNNER_TEMP/install/node_modules/.bin/ffmpeg-media-mcp" --check "$RUNNER_TEMP"
 
+  # Native runners for both platforms that release.yml publishes.
   docker:
-    runs-on: ubuntu-24.04
+    name: docker (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
     steps:
       - uses: actions/checkout@v7
         with:
