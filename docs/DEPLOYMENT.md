@@ -176,6 +176,7 @@ docker build -t ffmpeg-media-mcp:local .
 1. 更新 `CHANGELOG.md`。
 2. 執行 `npm version <版本> --no-git-tag-version`，用 PR 合併這次變更，並確認 CI 通過。
 3. 在合併後的 commit 建立並推送標籤，例如 `v1.0.1`。標籤必須和 `package.json` 的版本相同。
+4. 等 Release 流程完成後，[驗證已發佈的映像](#驗證已發佈的映像)。
 
 `release.yml` 會再跑一次完整的 CI，然後把 amd64 和 arm64 映像發佈到 GHCR。npm 發佈預設關閉。要啟用的話：
 
@@ -183,3 +184,22 @@ docker build -t ffmpeg-media-mcp:local .
 2. 確認你擁有這個 npm 套件名稱。新套件可能要先手動發佈一次，才能設定 Trusted Publisher。
 3. 在 npm 把 `release.yml` 設為這個套件的 Trusted Publisher。
 4. 在 GitHub 儲存庫新增變數 `NPM_PUBLISH`，值設為 `true`。npm 不接受重複的版本，所以請從下一個版本開始啟用。
+
+### 驗證已發佈的映像
+
+`verify-image.yml` 會從 GHCR 下載已發佈的映像，不會重新建置。它會分別在 amd64 和 arm64 機器上確認映像的架構，並執行 `scripts/smoke-docker.sh`。
+
+在 GitHub 的 Actions 頁面選擇「Verify published image」，按「Run workflow」，再輸入版本號。也可以在專案目錄使用 GitHub CLI。版本號不要加 `v`：
+
+```bash
+gh workflow run verify-image.yml --ref main -f version=1.0.1
+```
+
+執行完成後，請確認：
+
+- `smoke (amd64)` 和 `smoke (arm64)` 都通過。
+- 兩個工作在「Pull the image and check its platform」步驟顯示的 digest，都和 Release 流程中 `image` 工作紀錄的 `containerimage.digest` 相同。workflow 不會自動比對 digest。
+
+冒煙測試會檢查啟動、token 驗證、MCP 連線、文字和字幕濾鏡、非 root 執行和正常關閉，但不會實際處理影音檔。影音處理由 CI 用另外建置的映像測試。
+
+驗證失敗時，不要移動或重複使用原本的標籤。請修正問題，再發佈新的修補版本。
