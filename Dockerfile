@@ -1,6 +1,6 @@
 # syntax=docker/dockerfile:1
 
-FROM node:24-trixie-slim AS base
+FROM node:26-trixie-slim AS base
 RUN apt-get update \
   && apt-get install -y --no-install-recommends ffmpeg fonts-dejavu-core fonts-noto-cjk \
   && rm -rf /var/lib/apt/lists/*
