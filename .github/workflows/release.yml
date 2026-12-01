@@ -27,6 +27,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      digest: ${{ steps.push.outputs.digest }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -45,7 +48,8 @@ jobs:
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-      - uses: docker/build-push-action@v7
+      - id: push
+        uses: docker/build-push-action@v7
         with:
           context: .
           target: runtime
@@ -55,6 +59,16 @@ jobs:
           sbom: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+
+  verify:
+    needs: image
+    permissions:
+      contents: read
+      packages: read
+    uses: ./.github/workflows/verify-image.yml
+    with:
+      version: ${{ needs.image.outputs.version }}
+      digest: ${{ needs.image.outputs.digest }}
 
   # Off until the repository variable NPM_PUBLISH is "true". See docs/DEPLOYMENT.md.
   npm:

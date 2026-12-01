@@ -1,11 +1,23 @@
 name: Verify published image
 
-# Run by hand after a release. Only reads from GHCR.
+# release.yml runs this after publishing. It can also be run by hand. Only reads from GHCR.
 on:
+  workflow_call:
+    inputs:
+      version:
+        required: true
+        type: string
+      digest:
+        required: true
+        type: string
   workflow_dispatch:
     inputs:
       version:
         description: Published image tag, such as 1.0.0
+        required: true
+        type: string
+      digest:
+        description: Digest recorded when the image was published (sha256:...)
         required: true
         type: string
 
@@ -35,15 +47,21 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - name: Pull the image and check its platform
+      - name: Pull the image and check its digest and platform
         env:
           VERSION: ${{ inputs.version }}
+          DIGEST: ${{ inputs.digest }}
           ARCH: ${{ matrix.arch }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}:$VERSION"
+          repository="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="$repository:$VERSION"
           docker pull "$image"
-          docker image inspect --format '{{json .RepoDigests}} {{.Os}}/{{.Architecture}}' "$image"
-          test "$(docker image inspect --format '{{.Architecture}}' "$image")" = "$ARCH"
+          digests="$(docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image")"
+          arch="$(docker image inspect --format '{{.Architecture}}' "$image")"
+          echo "Expected: $repository@$DIGEST ($ARCH)"
+          echo "Pulled: $digests ($arch)"
+          grep -Fxq -- "$repository@$DIGEST" <<<"$digests" || { echo "::error::The digest does not match"; exit 1; }
+          [ "$arch" = "$ARCH" ] || { echo "::error::The platform does not match"; exit 1; }
           echo "IMAGE=$image" >> "$GITHUB_ENV"
       - name: Smoke test the image
         run: scripts/smoke-docker.sh "$IMAGE"
