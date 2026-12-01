@@ -210,3 +210,28 @@ gh workflow run verify-image.yml --ref main -f version=1.0.1 -f digest=sha256:YO
 測試檔只放在容器的暫存空間，不會用到你的媒體資料夾。每種語言只檢查這兩個字，不會辨識字形是否正確。其他工具由 CI 的完整測試檢查，使用的是另外建置的映像。
 
 驗證失敗時，不要移動或重複使用原本的標籤。請修正問題，再發佈新的修補版本。
+
+### 掃描已發佈的映像
+
+`scan-image.yml` 每週一 03:17（UTC）會用 [Grype](https://github.com/anchore/grype) 掃描 `latest`，包括 amd64 和 arm64。也可以手動掃描指定的標籤：
+
+```bash
+gh workflow run scan-image.yml --ref main -f tag=latest
+```
+
+下列情況會失敗：
+
+- 發現**已有修正版本**的高風險（High）或重大（Critical）漏洞。還沒有修正版本的漏洞不會列出，也不會造成失敗，所以掃描通過不代表映像沒有漏洞。
+- 無法完成掃描，例如無法更新漏洞資料庫。
+
+掃描只會回報問題，不會重新建置或發佈映像。發現漏洞時，請先確認受影響的套件：
+
+1. 系統套件通常只要重新建置就會更新。npm 套件或基礎映像可能要先更新版本。
+2. 合併前，用 `scripts/scan-image.sh <映像>` 掃描重新建置的映像，確認漏洞已修正。本機建置可能沿用舊的快取，所以要加上 `--pull --no-cache`。
+3. 發佈新的修補版本，再手動掃描一次 `latest`。
+
+Grype 映像以 digest 固定在 `.github/grype/Dockerfile`，由 Dependabot 開 PR 更新。CI 不會執行漏洞掃描，所以合併這類 PR 前，要在該分支手動執行掃描：
+
+```bash
+gh workflow run scan-image.yml --ref <分支> -f tag=latest
+```

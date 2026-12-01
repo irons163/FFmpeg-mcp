@@ -1,0 +1,54 @@
+name: Scan published image
+
+# New vulnerabilities appear after an image is published. This only reads from GHCR.
+on:
+  schedule:
+    - cron: "17 3 * * 1" # Mondays at 03:17 UTC
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Published image tag, such as latest or 1.0.2
+        required: true
+        default: latest
+        type: string
+
+permissions:
+  contents: read
+  packages: read
+
+jobs:
+  scan:
+    name: scan (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Pull the image and check its platform
+        env:
+          TAG: ${{ inputs.tag || 'latest' }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$TAG"
+          docker pull "$image"
+          docker logout ghcr.io
+          arch="$(docker image inspect --format '{{.Architecture}}' "$image")"
+          docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$image"
+          [ "$arch" = "$ARCH" ] || { echo "::error::Expected $ARCH, got $arch"; exit 1; }
+          echo "IMAGE=$image" >> "$GITHUB_ENV"
+      - name: Scan the image
+        run: scripts/scan-image.sh "$IMAGE"
