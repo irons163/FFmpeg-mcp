@@ -46,11 +46,26 @@ run_tool() {
   grep -q '"status":"completed"' <<<"$result" || { echo "$1 did not complete: $result"; exit 1; }
 }
 
+stats='signalstats,metadata=mode=print:key=lavfi.signalstats.YMAX:file=-'
+highest() {
+  awk -F= '/YMAX/ { seen = 1; if ($2 + 0 > max) max = $2 + 0 } END { if (!seen) exit 1; print max + 0 }'
+}
+
 # Decodes the whole file and prints its brightest pixel value: about 16 for black, 235 for white.
 brightest() {
-  docker exec "$name" ffmpeg -v error -nostdin -xerror -i "/media/$1" \
-    -vf 'signalstats,metadata=mode=print:key=lavfi.signalstats.YMAX:file=-' -f null - \
-    | awk -F= '/YMAX/ { seen = 1; if ($2 + 0 > max) max = $2 + 0 } END { if (!seen) exit 1; print max }'
+  docker exec "$name" ffmpeg -v error -nostdin -xerror -i "/media/$1" -vf "$stats" -f null - | highest
+}
+
+# Prints the largest brightness difference between two videos: 0 if they look the same.
+difference() {
+  docker exec "$name" ffmpeg -v error -nostdin -xerror -i "/media/$1" -i "/media/$2" \
+    -filter_complex "[0:v][1:v]blend=all_mode=difference,$stats" -an -f null - | highest
+}
+
+# write_subtitles <file> <text>
+write_subtitles() {
+  printf '1\n00:00:00,000 --> 00:00:03,000\n%s\n' "$2" \
+    | docker exec -i "$name" sh -c "cat > /media/$1"
 }
 
 # The clips are black, so anything bright was drawn by a tool. Without a usable font, FFmpeg can
@@ -58,8 +73,7 @@ brightest() {
 docker exec "$name" ffmpeg -v error -nostdin \
   -f lavfi -i color=black:d=2:s=320x240:r=25 -f lavfi -i sine=frequency=440:d=2 \
   -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac /media/clip.mp4
-printf '1\n00:00:00,000 --> 00:00:03,000\nSmoke test\n' \
-  | docker exec -i "$name" sh -c 'cat > /media/subtitles.srt'
+write_subtitles subtitles.srt 'Smoke test'
 
 run_tool concat_media '{"input_paths":["clip.mp4","clip.mp4"],"crossfade_seconds":0.5,"output_path":"joined.mp4","wait_seconds":60}'
 run_tool add_text '{"input_path":"joined.mp4","text":"Smoke test","output_path":"text.mp4","wait_seconds":60}'
@@ -80,6 +94,31 @@ for file in joined.mp4 text.mp4 subtitled.mp4; do
     [ "$luma" -gt 150 ] || { echo "nothing was drawn on $file"; exit 1; }
   fi
 done
+
+# Without a Chinese font, every character becomes the same empty box. Boxes are bright too, so
+# draw two characters with the default font and check that they look different.
+i=0
+for character in 體 國; do
+  i=$((i + 1))
+  write_subtitles "chinese$i.srt" "$character"
+  run_tool add_text "{\"input_path\":\"joined.mp4\",\"text\":\"$character\",\"output_path\":\"add_text$i.mp4\",\"wait_seconds\":60}"
+  run_tool add_subtitles "{\"input_path\":\"joined.mp4\",\"subtitle_path\":\"chinese$i.srt\",\"mode\":\"burn\",\"output_path\":\"add_subtitles$i.mp4\",\"wait_seconds\":60}"
+done
+
+chinese=ok
+for tool in add_text add_subtitles; do
+  first="$(brightest "${tool}1.mp4")"
+  second="$(brightest "${tool}2.mp4")"
+  changed="$(difference "${tool}1.mp4" "${tool}2.mp4")"
+  echo "$tool in Chinese: brightest pixels $first and $second, difference $changed"
+  [ "$first" -gt 150 ] && [ "$second" -gt 150 ] && [ "$changed" -gt 100 ] \
+    || { echo "$tool did not draw Chinese characters"; chinese=failed; }
+done
+if [ "$chinese" != ok ]; then
+  echo "Default font: $(docker exec "$name" fc-match sans)"
+  echo "Default font for Chinese: $(docker exec "$name" fc-match sans:lang=zh-tw)"
+  exit 1
+fi
 
 docker stop -t 15 "$name" >/dev/null
 code="$(docker inspect -f '{{.State.ExitCode}}' "$name")"
