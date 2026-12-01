@@ -95,30 +95,37 @@ for file in joined.mp4 text.mp4 subtitled.mp4; do
   fi
 done
 
-# Without a Chinese font, every character becomes the same empty box. Boxes are bright too, so
-# draw two characters with the default font and check that they look different.
-i=0
-for character in 體 國; do
-  i=$((i + 1))
-  write_subtitles "chinese$i.srt" "$character"
-  run_tool add_text "{\"input_path\":\"joined.mp4\",\"text\":\"$character\",\"output_path\":\"add_text$i.mp4\",\"wait_seconds\":60}"
-  run_tool add_subtitles "{\"input_path\":\"joined.mp4\",\"subtitle_path\":\"chinese$i.srt\",\"mode\":\"burn\",\"output_path\":\"add_subtitles$i.mp4\",\"wait_seconds\":60}"
-done
+# Without a suitable font, every character becomes the same empty box. Boxes are bright too, so
+# draw two characters with the default font and check that they look different. The subtitles are
+# large because thin strokes are dim at the default size.
+# check_font <language> <language code> <character> <character>
+fonts=ok
+check_font() {
+  local language="$1" code="$2" i=0 character tool first second changed
+  shift 2
+  for character in "$@"; do
+    i=$((i + 1))
+    write_subtitles "$code$i.srt" "$character"
+    run_tool add_text "{\"input_path\":\"joined.mp4\",\"text\":\"$character\",\"output_path\":\"add_text-$code$i.mp4\",\"wait_seconds\":60}"
+    run_tool add_subtitles "{\"input_path\":\"joined.mp4\",\"subtitle_path\":\"$code$i.srt\",\"mode\":\"burn\",\"font_size\":40,\"output_path\":\"add_subtitles-$code$i.mp4\",\"wait_seconds\":60}"
+  done
+  for tool in add_text add_subtitles; do
+    first="$(brightest "$tool-${code}1.mp4")"
+    second="$(brightest "$tool-${code}2.mp4")"
+    changed="$(difference "$tool-${code}1.mp4" "$tool-${code}2.mp4")"
+    echo "$tool in $language: brightest pixels $first and $second, difference $changed"
+    [ "$first" -gt 150 ] && [ "$second" -gt 150 ] && [ "$changed" -gt 100 ] && continue
+    echo "$tool did not draw $language characters"
+    echo "Default font for $language: $(docker exec "$name" fc-match "sans:lang=$code")"
+    fonts=failed
+  done
+}
 
-chinese=ok
-for tool in add_text add_subtitles; do
-  first="$(brightest "${tool}1.mp4")"
-  second="$(brightest "${tool}2.mp4")"
-  changed="$(difference "${tool}1.mp4" "${tool}2.mp4")"
-  echo "$tool in Chinese: brightest pixels $first and $second, difference $changed"
-  [ "$first" -gt 150 ] && [ "$second" -gt 150 ] && [ "$changed" -gt 100 ] \
-    || { echo "$tool did not draw Chinese characters"; chinese=failed; }
-done
-if [ "$chinese" != ok ]; then
-  echo "Default font: $(docker exec "$name" fc-match sans)"
-  echo "Default font for Chinese: $(docker exec "$name" fc-match sans:lang=zh-tw)"
-  exit 1
-fi
+check_font Chinese zh-tw 體 國
+# Kana, because a Chinese font can draw kanji.
+check_font Japanese ja あ カ
+check_font Korean ko 한 글
+[ "$fonts" = ok ] || { echo "Default font: $(docker exec "$name" fc-match sans)"; exit 1; }
 
 docker stop -t 15 "$name" >/dev/null
 code="$(docker inspect -f '{{.State.ExitCode}}' "$name")"
