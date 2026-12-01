@@ -1,0 +1,48 @@
+{
+  "name": "ffmpeg-media-mcp",
+  "version": "1.0.0",
+  "description": "Secure FFmpeg MCP server with typed media tools, background jobs, stdio and Streamable HTTP",
+  "type": "module",
+  "license": "MIT",
+  "bin": {
+    "ffmpeg-media-mcp": "dist/index.js"
+  },
+  "files": [
+    "dist",
+    "README.md",
+    "LICENSE",
+    "SECURITY.md",
+    "CHANGELOG.md",
+    "docs"
+  ],
+  "engines": {
+    "node": ">=22.18"
+  },
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "ffmpeg",
+    "ffprobe",
+    "video",
+    "audio"
+  ],
+  "scripts": {
+    "clean": "node -e \"fs.rmSync('dist',{recursive:true,force:true})\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json",
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "node --test --test-timeout=120000 \"test/*.test.ts\"",
+    "check": "npm run typecheck && npm run build && npm test",
+    "prepack": "npm run build",
+    "start": "node dist/index.js"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/node": "2.1.2",
+    "@modelcontextprotocol/server": "2.4.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/client": "2.4.0",
+    "@types/node": "22.20.7",
+    "typescript": "7.0.2"
+  }
+}

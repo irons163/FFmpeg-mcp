@@ -1,0 +1,185 @@
+# 部署指南
+
+建議的架構：
+
+```
+MCP 客戶端 ──HTTPS──> 反向代理 ──HTTP（僅限本機）──> ffmpeg-mcp 容器 ──> /media
+```
+
+server 本身不處理 TLS，對外服務時一定要放在 HTTPS 反向代理後面。
+
+**所有 token 的權限都相同。** 持有任何一個 token，都能存取整個媒體目錄，也能查看和取消所有任務。互不信任的使用者，請各自部署一套，並使用不同的媒體目錄。
+
+## 1. 準備設定
+
+```bash
+cp .env.example .env && mkdir -p media secrets
+```
+
+```bash
+(umask 077 && openssl rand -hex 32 > secrets/auth_tokens)
+```
+
+在 `.env` 把 `FFMPEG_MCP_ALLOWED_HOSTS` 改成你的網域，例如 `media.example.com`。
+
+容器使用 UID 1000 執行，要能讀寫媒體目錄，也要能讀取 token 檔。在 Linux 上，如果你的 UID 不是 1000：
+
+```bash
+sudo chown -R 1000:1000 media secrets
+```
+
+如果 `.env` 指定了其他媒體目錄，請把指令裡的 `media` 換成那個目錄。`chown -R` 會更改裡面所有檔案的擁有者，執行前請先確認路徑。
+
+## 2. 啟動
+
+```bash
+docker compose up -d --build --wait
+```
+
+```bash
+curl -fsS http://127.0.0.1:3000/readyz
+```
+
+看到 `{"status":"ready"}` 就代表啟動成功。
+
+## 3. 設定 HTTPS
+
+以 Caddy 為例，它會自動申請憑證：
+
+```
+media.example.com {
+	@mcp path /mcp
+	handle @mcp {
+		reverse_proxy 127.0.0.1:3000 {
+			flush_interval -1
+		}
+	}
+	handle {
+		respond 404
+	}
+}
+```
+
+使用其他反向代理時，請確認：
+
+- 保留原本的 `Host` 標頭，否則 server 會回應 403。
+- 關閉回應緩衝，才能即時收到進度。nginx 的設定是 `proxy_buffering off`。
+- 讀取逾時要比最長的等待時間更久。`wait_seconds` 最多 300 秒，建議設為 330 秒以上。
+- 依來源限制請求頻率。server 會限制同時處理的工作量，但不限制請求頻率。
+
+## 4. 連接客戶端
+
+以 Claude Code 為例：
+
+```bash
+claude mcp add --transport http ffmpeg https://media.example.com/mcp --header "Authorization: Bearer YOUR_TOKEN"
+```
+
+客戶端必須能自訂 `Authorization` 標頭。server 沒有內建 OAuth，只支援 OAuth 的客戶端無法直接連線，需要在前面加一個 OAuth 閘道。閘道驗證使用者後，再用這裡的 token 連到 server。
+
+## 維運
+
+### 健康檢查
+
+| 路徑 | 說明 |
+| --- | --- |
+| `/healthz` | 程序正在執行 |
+| `/readyz` | 可以接受任務，關閉期間回應 503 |
+
+兩者都不需要 token，也不會透露設定。上面的 Caddy 設定不會對外公開這兩個路徑。
+
+### 日誌和告警
+
+```bash
+docker compose logs -f ffmpeg-mcp
+```
+
+日誌是 JSON 格式，會記錄任務的開始、結束、狀態和耗時，不會記錄 token。啟動時會記錄媒體目錄。未預期的錯誤可能包含檔案路徑，請把日誌當作內部資料處理。建議針對下列情況設定告警：
+
+- `level` 是 `error`
+- `unauthorized request` 大量出現
+- `job finished` 的 `code` 經常是 `TIMEOUT` 或 `LIMIT_EXCEEDED`
+- 媒體磁碟空間不足
+
+### 更換 token
+
+1. 產生新 token，加到 `secrets/auth_tokens` 的新一行，然後執行 `docker compose restart`。
+2. 把所有客戶端換成新 token。
+3. 刪除舊 token 那一行，再重新啟動一次。
+
+重新啟動會取消執行中的任務。請先用 `list_jobs` 確認沒有任務在執行。
+
+### 更新和退回舊版
+
+Dockerfile 使用的基礎映像和 FFmpeg 會持續推出安全更新，請定期重新建置，不要使用舊的快取。更新前先保留目前的映像：
+
+```bash
+docker tag ffmpeg-media-mcp:local ffmpeg-media-mcp:previous
+```
+
+```bash
+docker compose build --pull --no-cache && docker compose up -d --wait
+```
+
+新版有問題時，改回舊映像：
+
+```bash
+docker tag ffmpeg-media-mcp:previous ffmpeg-media-mcp:local && docker compose up -d --no-build --force-recreate --wait
+```
+
+server 沒有資料庫，只需要備份媒體目錄、`.env` 和 `secrets`。
+
+### 清理暫存檔
+
+正常關閉時，未完成的輸出會自動刪除。如果主機斷電或程序被強制終止，媒體目錄可能留下 `.ffmpeg-mcp-*` 檔案。確認沒有任務在執行，或先停止服務，再列出這些檔案：
+
+```bash
+find media -type f -name '.ffmpeg-mcp-*'
+```
+
+確認清單無誤後，再手動刪除。
+
+### 資源規劃
+
+- **CPU**：編碼會盡量用滿可用的 CPU。增加同時執行的任務數之前，請先調高 `FFMPEG_MCP_CPUS`。
+- **記憶體**：4K、AV1 或同時執行多個任務時，用量會明顯增加。如果容器因記憶體不足而被終止，請調高 `FFMPEG_MCP_MEMORY`，或減少同時執行的任務數。
+- **磁碟**：同時執行的任務都會寫入暫存輸出，請預留足夠空間。大小和可用空間大約每 0.5 秒檢查一次，所以檔案可能會稍微超過上限。需要嚴格限制時，請使用檔案系統配額。
+
+## 用 Docker 執行 stdio
+
+```bash
+docker build -t ffmpeg-media-mcp:local .
+```
+
+```json
+{
+  "mcpServers": {
+    "ffmpeg": {
+      "command": "docker",
+      "args": [
+        "run", "-i", "--rm", "--init", "--no-healthcheck", "--network", "none", "--read-only",
+        "--tmpfs", "/tmp:size=512m,mode=1777", "--cap-drop", "ALL",
+        "--security-opt", "no-new-privileges:true",
+        "-e", "FFMPEG_MCP_TRANSPORT=stdio",
+        "-v", "/absolute/path/to/media:/media",
+        "ffmpeg-media-mcp:local"
+      ]
+    }
+  }
+}
+```
+
+這時工具看到的路徑是 `/media/...`，不是主機上的路徑。
+
+## 發佈新版本
+
+1. 更新 `CHANGELOG.md`。
+2. 執行 `npm version <版本> --no-git-tag-version`，用 PR 合併這次變更，並確認 CI 通過。
+3. 在合併後的 commit 建立並推送標籤，例如 `v1.0.1`。標籤必須和 `package.json` 的版本相同。
+
+`release.yml` 會再跑一次完整的 CI，然後把 amd64 和 arm64 映像發佈到 GHCR。npm 發佈預設關閉。要啟用的話：
+
+1. 在 `package.json` 加入 `repository`，指向你的 GitHub 儲存庫。
+2. 確認你擁有這個 npm 套件名稱。新套件可能要先手動發佈一次，才能設定 Trusted Publisher。
+3. 在 npm 把 `release.yml` 設為這個套件的 Trusted Publisher。
+4. 在 GitHub 儲存庫新增變數 `NPM_PUBLISH`，值設為 `true`。npm 不接受重複的版本，所以請從下一個版本開始啟用。

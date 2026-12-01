@@ -1,0 +1,39 @@
+services:
+  ffmpeg-mcp:
+    build:
+      context: .
+      target: runtime
+    image: ffmpeg-media-mcp:local
+    init: true
+    restart: unless-stopped
+    # Only reachable from this machine. Put an HTTPS reverse proxy in front of it.
+    ports:
+      - "127.0.0.1:${FFMPEG_MCP_PUBLISHED_PORT:-3000}:3000"
+    environment:
+      FFMPEG_MCP_AUTH_TOKENS_FILE: /run/secrets/auth_tokens
+      FFMPEG_MCP_ALLOWED_HOSTS: ${FFMPEG_MCP_ALLOWED_HOSTS:?set this to your public hostname}
+      FFMPEG_MCP_MAX_CONCURRENT_JOBS: ${FFMPEG_MCP_MAX_CONCURRENT_JOBS:-2}
+    volumes:
+      - ${FFMPEG_MCP_MEDIA_DIR:-./media}:/media
+    secrets:
+      - auth_tokens
+    read_only: true
+    tmpfs:
+      - /tmp:size=512m,mode=1777
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    cpus: ${FFMPEG_MCP_CPUS:-2}
+    mem_limit: ${FFMPEG_MCP_MEMORY:-4g}
+    pids_limit: 512
+    stop_grace_period: 15s
+    logging:
+      driver: json-file
+      options:
+        max-size: 10m
+        max-file: "5"
+
+secrets:
+  auth_tokens:
+    file: ./secrets/auth_tokens
