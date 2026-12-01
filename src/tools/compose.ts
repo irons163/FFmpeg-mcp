@@ -82,7 +82,9 @@ export const registerComposeTools: Register = (server, services) => {
               `scale=${width}:${height}:force_original_aspect_ratio=decrease,` +
               `pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=${num(fps)},format=yuv420p,` +
               // Give picture and sound the same length, so later clips stay in sync.
-              `tpad=stop=-1:stop_mode=clone,trim=duration=${num(durations[i]!)},setpts=PTS-STARTPTS[v${i}]`,
+              `tpad=stop=-1:stop_mode=clone,trim=duration=${num(durations[i]!)},setpts=PTS-STARTPTS,` +
+              // FFmpeg 7.1 loses the frame rate by this point, and xfade needs a constant one.
+              `fps=${num(fps)}[v${i}]`,
           );
         });
       }
