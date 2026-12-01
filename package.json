@@ -1,6 +1,6 @@
 {
   "name": "ffmpeg-media-mcp",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "description": "Secure FFmpeg MCP server with typed media tools, background jobs, stdio and Streamable HTTP",
   "type": "module",
   "license": "MIT",
