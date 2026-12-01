@@ -73,7 +73,7 @@ jobs:
   # Off until the repository variable NPM_PUBLISH is "true". See docs/DEPLOYMENT.md.
   npm:
     if: vars.NPM_PUBLISH == 'true'
-    needs: [ci, version]
+    needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

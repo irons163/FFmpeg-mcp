@@ -178,7 +178,7 @@ docker build -t ffmpeg-media-mcp:local .
 3. 在合併後的 commit 建立並推送標籤，例如 `v1.0.1`。標籤必須和 `package.json` 的版本相同。
 4. 等 Release 流程完成，並確認[映像驗證](#驗證已發佈的映像)通過。
 
-`release.yml` 會再跑一次完整的 CI，把 amd64 和 arm64 映像發佈到 GHCR，然後自動驗證。npm 發佈預設關閉，啟用後也不會等映像驗證完成。要啟用的話：
+`release.yml` 會再跑一次完整的 CI，把 amd64 和 arm64 映像發佈到 GHCR，然後自動驗證。npm 發佈預設關閉，啟用後會等映像驗證通過才執行。要啟用的話：
 
 1. 在 `package.json` 加入 `repository`，指向你的 GitHub 儲存庫。
 2. 確認你擁有這個 npm 套件名稱。新套件可能要先手動發佈一次，才能設定 Trusted Publisher。
